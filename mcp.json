@@ -1,8 +1,9 @@
 {
   "mcpServers": {
     "browser-use": {
-      "type": "http",
-      "url": "http://127.0.0.1:3219/mcp"
+      "type": "stdio",
+      "command": "node",
+      "args": ["launcher.js", "--mcp"]
     }
   }
 }

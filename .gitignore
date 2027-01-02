@@ -8,12 +8,10 @@
 !favicon-mcp.png
 !launcher.js
 !LICENSE
+!mcp-bridge-client.js
 !mcp.json
 !mcp_config.json
 !plugin.json
 !README.md
 !server.js
-!SKILL.md
-!skills/
-!skills/**
 !tools.js

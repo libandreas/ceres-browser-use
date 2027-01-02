@@ -2,7 +2,7 @@
   "mcpServers": {
     "browser-use": {
       "command": "node",
-      "args": ["launcher.js"]
+      "args": ["launcher.js", "--mcp"]
     }
   }
 }

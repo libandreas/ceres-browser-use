@@ -1,127 +1,129 @@
 #!/usr/bin/env node
-// MCP Server
 'use strict';
 
+const fs = require('node:fs/promises');
 const http = require('node:http');
-const path = require('node:path');
 const readline = require('node:readline');
-const { spawn } = require('node:child_process');
+const { setTimeout: delay } = require('node:timers/promises');
+const { ENDPOINT, TOKEN_PATH, mcpKey, startStandalone } = require('./server.js');
 
-const HOST = '127.0.0.1';
-const PORT = 3219;
-const SERVER_PATH = path.join(__dirname, 'server.js');
+let standalone;
+let starting;
 
-function checkHealth() {
-	return new Promise(resolve => {
-		const request = http.get({ host: HOST, port: PORT, path: '/health', timeout: 500 }, response => {
-			response.resume();
-			resolve(response.statusCode === 200);
-		});
-		request.on('timeout', () => {
-			request.destroy();
-			resolve(false);
-		});
-		request.on('error', () => resolve(false));
-	});
-}
-
-let startingPromise = null;
-
-async function ensureServerRunning() {
-	if (await checkHealth()) return;
-	if (startingPromise) return startingPromise;
-
-	startingPromise = (async () => {
-		const child = spawn(process.execPath, [SERVER_PATH], {
-			detached: true,
-			stdio: 'ignore',
-			windowsHide: true
-		});
-		child.unref();
-
-		for (let attempt = 0; attempt < 30; attempt++) {
-			await new Promise(resolve => setTimeout(resolve, 100));
-			if (await checkHealth()) return;
-		}
-		throw new Error(`MCP server did not start on http://${HOST}:${PORT}`);
-	})().finally(() => {
-		startingPromise = null;
-	});
-
-	return startingPromise;
-}
-
-function forwardToMcp(payloadText) {
+function request(route, body, key) {
 	return new Promise((resolve, reject) => {
-		const body = Buffer.from(payloadText, 'utf8');
-		const request = http.request({
-			host: HOST,
-			port: PORT,
-			path: '/mcp',
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/json; charset=utf-8',
-				'Content-Length': body.length
-			}
+		const req = http.request(ENDPOINT + route, {
+			agent: false,
+			method: body ? 'POST' : 'GET',
+			headers: body ? { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` } : {}
 		}, response => {
 			const chunks = [];
 			response.on('data', chunk => chunks.push(chunk));
-			response.on('end', () => {
-				if (response.statusCode === 202) {
-					resolve(null);
-					return;
-				}
-				const text = Buffer.concat(chunks).toString('utf8').trim();
-				resolve(text || null);
-			});
+			response.on('error', reject);
+			response.on('end', () => resolve({
+				status: response.statusCode,
+				text: Buffer.concat(chunks).toString('utf8')
+			}));
 		});
-		request.on('error', reject);
-		request.write(body);
-		request.end();
+		req.setTimeout(body ? 120000 : 2000, () => req.destroy(new Error(`${route} timed out`)));
+		req.on('error', reject);
+		req.end(body);
 	});
 }
 
-async function handleLine(line) {
-	const trimmed = line.trim();
-	if (!trimmed) return;
-
-	let parsedId = null;
-	let hasId = false;
-	try {
-		const parsed = JSON.parse(trimmed);
-		if (parsed && Object.prototype.hasOwnProperty.call(parsed, 'id')) {
-			parsedId = parsed.id;
-			hasId = true;
+async function ensureServerRunning() {
+	const deadline = Date.now() + 95000;
+	while (Date.now() < deadline) {
+		let health;
+		try {
+			health = await request('/health');
+		} catch (error) {
+			if (error.code === 'ECONNRESET') { await delay(100); continue; }
+			if (error.code !== 'ECONNREFUSED') throw error;
+			// Give the editor priority during a handoff. Binding the port is
+			// atomic, so only one of several launchers can become the host.
+			await delay(standalone?.closing ? 600 : 150);
+			try {
+				standalone = await startStandalone();
+			} catch (failure) {
+				if (failure.code !== 'EADDRINUSE') throw failure;
+			}
+			continue;
 		}
-	} catch {
-		process.stdout.write(JSON.stringify({
-			jsonrpc: '2.0',
-			id: null,
-			error: { code: -32700, message: 'Parse error' }
-		}) + '\n');
-		return;
+		if (health.status === 503) { await delay(150); continue; }
+		let status;
+		try { status = JSON.parse(health.text); } catch { status = null; }
+		if (health.status !== 200 || status?.ok !== true || status.server?.name !== 'browser-mcp-server' ||
+			status.endpoint !== `${ENDPOINT}/mcp` || !['standalone', 'vscode'].includes(status.mode)) {
+			throw new Error('Port 3210 is already in use by a host without browser MCP support.');
+		}
+		const token = await fs.readFile(TOKEN_PATH, 'utf8');
+		if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('Invalid local MCP session.');
+		return mcpKey(token);
 	}
+	throw new Error('Timed out waiting for the MCP server on port 3210.');
+}
 
-	try {
-		await ensureServerRunning();
-		const reply = await forwardToMcp(trimmed);
-		if (reply) process.stdout.write(reply + '\n');
-	} catch (error) {
-		if (hasId) {
-			process.stdout.write(JSON.stringify({
-				jsonrpc: '2.0',
-				id: parsedId,
-				error: { code: -32603, message: error?.message || String(error) }
-			}) + '\n');
+function session() {
+	if (!starting) starting = ensureServerRunning().finally(() => { starting = null; });
+	return starting;
+}
+
+async function forward(line) {
+	for (let attempt = 0; attempt < 2; attempt++) {
+		const key = await session();
+		let reply;
+		try {
+			reply = await request('/mcp', line, key);
+		} catch (error) {
+			// Never replay a command that the browser may already have executed.
+			if (!attempt && error.code === 'ECONNREFUSED') continue;
+			throw error;
 		}
+		if (!attempt && (reply.status === 503 || reply.status === 403)) continue;
+		if (reply.status === 202) return;
+		if (reply.status !== 200) throw new Error(`MCP HTTP ${reply.status}: ${reply.text}`);
+		process.stdout.write(JSON.stringify(JSON.parse(reply.text)) + '\n');
+		return;
 	}
 }
 
-void ensureServerRunning().catch(error => {
-	process.stderr.write(`[MCP Launcher] ${error?.message || error}\n`);
-});
+async function handleLine(line) {
+	if (!line.trim()) return;
+	let message;
+	try {
+		message = JSON.parse(line);
+		await forward(line);
+	} catch (error) {
+		if (message && !Object.hasOwn(message, 'id')) {
+			process.stderr.write(`[MCP] ${error.message}\n`);
+			return;
+		}
+		process.stdout.write(JSON.stringify({
+			jsonrpc: '2.0', id: message?.id ?? null,
+			error: { code: message === undefined ? -32700 : -32603, message: error.message }
+		}) + '\n');
+	}
+}
 
-const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-rl.on('line', line => {
-	void handleLine(line);
+async function main() {
+	if (process.argv.length > 2 && process.argv[2] !== '--mcp') throw new Error('Usage: node launcher.js --mcp');
+	const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+	const startup = session().catch(error => {
+		process.stderr.write(`[MCP] ${error.message}\n`);
+	});
+	const pending = new Set();
+	for await (const line of input) {
+		const task = handleLine(line);
+		pending.add(task);
+		task.finally(() => pending.delete(task));
+	}
+	await Promise.allSettled([startup, ...pending]);
+	standalone?.close();
+}
+
+main().catch(error => {
+	process.stderr.write(`[MCP] ${error.message}\n`);
+	standalone?.close();
+	process.exitCode = 1;
 });

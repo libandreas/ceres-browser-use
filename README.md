@@ -128,28 +128,30 @@ Ceres Browser Use connects your MCP client directly to the Ceres Chrome extensio
 ### Connect to Your MCP Client
 
 1. Install and enable **[Ceres Assistant for Chrome](https://chromewebstore.google.com/detail/aihinngjfokcpfnlndlpdhgmibohknaf)** in the Chrome profile you use, and keep Chrome running.
-2. Install [Node.js](https://nodejs.org/) and [Git](https://git-scm.com/downloads) on the same computer.
-3. Clone this repository:
+2. Install [Node.js](https://nodejs.org/) on the same computer.
+3. In the VS Code or RSCode extension, open **Settings → AI assistants**, select your assistants, choose **Connect selected** and confirm. Use **Refresh** to check registration or **Disconnect** to remove a matching entry. Existing custom configurations are preserved.
+
+For manual setup, clone this repository:
 
 ```sh
 git clone https://github.com/libandreas/ceres-assistant.git
 cd ceres-assistant
 ```
 
-4. Register the server in your client:
+Register the server in your client:
 
 ```sh
 # Claude Code
-claude mcp add --transport stdio browser-use -- node /path/to/ceres-assistant/launcher.js
+claude mcp add --transport stdio browser-use -- node /path/to/ceres-assistant/launcher.js --mcp
 
 # Codex
-codex mcp add browser-use -- node /path/to/ceres-assistant/launcher.js
+codex mcp add browser-use -- node /path/to/ceres-assistant/launcher.js --mcp
 
 # Antigravity
 agy plugin install https://github.com/libandreas/ceres-assistant
 ```
 
-For other MCP clients, add `browser-use` to `mcpServers` with command `node` and first argument `/path/to/ceres-assistant/launcher.js` (see [.mcp.json](https://github.com/libandreas/ceres-assistant/blob/main/.mcp.json)). Over HTTP, run `node launcher.js` and connect to `http://127.0.0.1:3219/mcp` (see [mcp.json](https://github.com/libandreas/ceres-assistant/blob/main/mcp.json)).
+For other clients use `node` with arguments `["/absolute/path/to/launcher.js", "--mcp"]` over stdio. Replace any previous HTTP entry with this command. The launcher shares `127.0.0.1:3210` with the editor and can host the server when the editor is closed. If JetBrains owns this port, close that host before connecting. Check `http://127.0.0.1:3210/health` for the host mode and Chrome connection status.
 
 ---
 
