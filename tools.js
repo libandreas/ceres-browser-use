@@ -53,6 +53,13 @@ const TOOLS = [
 		description: 'Inspect the visible area of the active tab. Use read-page-controls for actionable references.',
 		inputSchema: { type: 'object', properties: {}, additionalProperties: false }
 	},
+	// MCP-only tool: not a tool in the web application (like apply_browser_changes);
+	// the web app injects <current-selection> automatically, so MCP exposes it as a tool.
+	{
+		name: 'read_current_selection',
+		description: 'Read the currently selected text in the active browser tab, including its URL, title, and editable field Reference when applicable. If no text is selected, returns the active page URL and title.',
+		inputSchema: { type: 'object', properties: {}, additionalProperties: false }
+	},
 	{
 		name: 'read_links',
 		description: 'List absolute links in document order, including accessible frames. Prefer a matching open tab, otherwise fetch HTML without cookies.',

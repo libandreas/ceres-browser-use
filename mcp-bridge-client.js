@@ -82,6 +82,20 @@
 			controlReadings.set(url, { url, readingId, tabId: response.tabId });
 			return text;
 		}
+		if (toolName === 'read_current_selection') {
+			const { url, title, hasActiveSelection, selectedMarkdown, applyTarget } = response.data;
+			if (!hasActiveSelection) {
+				return `URL: ${url}\nTitle: ${title}\nNo text is currently selected.`;
+			}
+			const hasApplyTarget = applyTarget?.url === url && Number.isInteger(applyTarget.reference) &&
+				applyTarget.reference > 0 && applyTarget.readingId && typeof applyTarget.value === 'string';
+			let applyContext = '';
+			if (hasApplyTarget) {
+				controlReadings.set(applyTarget.url, { url: applyTarget.url, readingId: applyTarget.readingId, tabId: response.tabId });
+				applyContext = `\nApply URL: ${applyTarget.url}\nReference: ${applyTarget.reference}\nAction: Write\nCurrent field value: ${JSON.stringify(applyTarget.value)}`;
+			}
+			return `URL: ${url}\nTitle: ${title}${applyContext}\nSelected Content:\n${selectedMarkdown}`;
+		}
 		if (toolName === 'read_open_tabs') return formatOpenTabs(response.data);
 		if (toolName === 'read_url_or_tab_context') {
 			const page = response.fetchUrl ? await fetchPageMarkdown(response.fetchUrl, signal) : response.data;
