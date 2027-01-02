@@ -288,35 +288,23 @@ async function startStandalone() {
 	let closing = false;
 	const server = http.createServer(async (request, response) => {
 		if (!ready) return sendJson(response, 503, { ok: false });
-		if (request.url !== '/ceres-control') return host.handle(request, response);
-		const provided = request.headers['x-ceres-server-token'];
-		if (request.method !== 'POST' || request.headers.origin || request.headers.host !== `${HOST}:${PORT}` ||
-			typeof provided !== 'string' || !/^[a-f0-9]{64}$/.test(provided) ||
-			!crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(token))) {
-			return sendJson(response, 403, { ok: false });
-		}
-		try {
-			const { operation } = await readJsonBody(request);
-			if (operation === 'identify') {
-				return sendJson(response, 200, { application: 'ceres-voice', protocol: 1, mode: 'standalone' });
+		if (request.url === '/shutdown') {
+			if (request.method !== 'POST' || request.headers.origin || request.headers.host !== `${HOST}:${PORT}`) {
+				return sendJson(response, 403, { ok: false });
 			}
-			if (operation !== 'handoff') return sendJson(response, 400, { error: 'Unknown operation' });
-			const released = host.beginHandoff();
-			if (released) {
-				response.setHeader('Connection', 'close');
-				response.once('finish', close);
-			}
-			sendJson(response, 200, { released });
-		} catch (error) {
-			sendJson(response, 400, { error: error.message });
+			response.setHeader('Connection', 'close');
+			response.writeHead(204);
+			response.end(() => { close(); });
+			return;
 		}
+		return host.handle(request, response);
 	});
 	function close() {
 		if (closing) return;
 		closing = true;
+		server.closeAllConnections?.();
 		server.close();
 		host.dispose();
-		server.closeIdleConnections?.();
 	}
 	await new Promise((resolve, reject) => {
 		server.once('error', reject);

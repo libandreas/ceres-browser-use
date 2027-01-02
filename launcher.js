@@ -40,9 +40,7 @@ async function ensureServerRunning() {
 		} catch (error) {
 			if (error.code === 'ECONNRESET') { await delay(100); continue; }
 			if (error.code !== 'ECONNREFUSED') throw error;
-			// Give the editor priority during a handoff. Binding the port is
-			// atomic, so only one of several launchers can become the host.
-			await delay(standalone?.closing ? 600 : 150);
+			await delay(150);
 			try {
 				standalone = await startStandalone();
 			} catch (failure) {
